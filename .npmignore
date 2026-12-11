@@ -2,8 +2,8 @@ src/
 tests/
 *.ts
 tsconfig.json
-tsup.config.ts
 .gitignore
+.github/
 .env
 *.log
 node_modules/
