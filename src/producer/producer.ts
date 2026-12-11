@@ -1,8 +1,15 @@
 import { RedisClient } from "../client/redis.js";
 import type { KafkaConfig } from "../kafka/config.kafka.js";
-
+import { sendMessages } from "./send/send.js";
+import type {
+  ProducerSendOptions,
+  RecordMetadata,
+} from "./send/config.send.js";
 export class Producer {
   private readonly broker: RedisClient;
+  private readonly clientId: string;
+  private readonly topicPartitionCache = new Map<string, number>();
+  private readonly roundRobinMap = new Map<string, number>();
 
   constructor(config: KafkaConfig) {
     const broker = config.brokers[0];
@@ -12,6 +19,8 @@ export class Producer {
     }
 
     this.broker = new RedisClient(broker);
+
+    this.clientId = config.clientId;
   }
 
   async connect(): Promise<void> {
@@ -28,5 +37,13 @@ export class Producer {
     console.log("Producer disconnected successfully..");
   }
 
-  async send(): Promise<void> {}
+  async send(options: ProducerSendOptions): Promise<RecordMetadata[]> {
+    return await sendMessages(
+      this.broker,
+      this.clientId,
+      this.topicPartitionCache,
+      this.roundRobinMap,
+      options,
+    );
+  }
 }
