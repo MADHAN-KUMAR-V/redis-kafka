@@ -60,7 +60,15 @@ const producer = kafka.producer();
 
 await producer.connect();
 
-// producer.send() — Planned
+const metadata = await producer.send({
+  topic: "order-service",
+  messages: [
+    { key: "order-101", value: "Order created" },
+    { value: "Order logged" },
+  ],
+});
+
+console.log(metadata);
 
 await producer.disconnect();
 ```
@@ -99,7 +107,7 @@ await consumer.disconnect();
 
 - `producer.connect(): Promise<void>` — Connects the producer Redis client.
 - `producer.disconnect(): Promise<void>` — Disconnects the producer Redis client.
-- `producer.send(...)` — *Planned*
+- `producer.send({ topic, messages }): Promise<RecordMetadata[]>` — Sends `{ key?, value }` messages to topic partitions (Murmur2 hash when `key` is provided, round-robin otherwise), attaches `headers: { clientId }`, and returns `{ topicName, partition, errorCode, offset, timestamp }[]`.
 
 ### `kafka.consumer()`
 
