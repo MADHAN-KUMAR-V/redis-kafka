@@ -1,34 +1,32 @@
 {
   "name": "redis-kafka",
-  "version": "0.1.4",
-  "description": "Lightweight event bus for Node.js microservices powered by Redis Streams.",
-  "main": "dist/index.js",
-  "module": "dist/index.mjs",
-  "types": "dist/index.d.ts",
+  "version": "0.2.0",
+  "description": "Lightweight, KafkaJS-inspired messaging library for Node.js powered by Redis Streams.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "require": "./dist/index.js",
-      "import": "./dist/index.mjs"
+      "import": "./dist/index.js"
     }
   },
   "files": [
     "dist"
   ],
   "scripts": {
-    "build": "tsup src/index.ts --format cjs,esm --dts",
-    "push": "git push origin main",
-    "release:patch": "npm version patch && git push origin main --tags",
-    "release:minor": "npm version minor && git push origin main --tags",
-    "release:major": "npm version major && git push origin main --tags"
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "dev": "tsx src/index.ts",
+    "build": "tsc",
+    "start": "node ./dist/index.js"
   },
   "keywords": [
     "redis",
     "streams",
+    "kafka",
+    "kafkajs",
     "event-bus",
     "microservices",
-    "kafka",
-    "pubsub",
     "redis-kafka"
   ],
   "author": "Madhan Kumar",
@@ -37,15 +35,15 @@
     "type": "git",
     "url": "https://github.com/MADHAN-KUMAR-V/redis-kafka.git"
   },
-  "peerDependencies": {
-    "ioredis": "^5.11.1"
-  },
   "engines": {
     "node": ">=18.0.0"
   },
   "devDependencies": {
-    "@types/node": "^25.9.3",
-    "tsup": "^8.5.1",
-    "typescript": "^5.9.3"
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "redis": "^6.4.0"
   }
 }
