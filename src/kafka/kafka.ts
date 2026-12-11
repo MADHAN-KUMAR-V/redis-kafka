@@ -14,11 +14,11 @@ export class Kafka {
   }
 
   producer() {
-    return new Producer();
+    return new Producer(this.config);
   }
 
   consumer() {
-    return new Consumer();
+    return new Consumer(this.config);
   }
 
   admin() {
