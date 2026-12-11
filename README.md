@@ -53,20 +53,38 @@ await admin.deleteTopics({
 await admin.disconnect();
 ```
 
-## Redis Key Architecture
+### Producer Operations
 
-For a topic `order-service` with `numPartitions: 2`, `redis-kafka` stores:
+```typescript
+const producer = kafka.producer();
 
-| Redis Key | Type | Purpose |
-|---|---|---|
-| `rk:topics` | Set | Registry of all active topic names |
-| `rk:order-service:meta` | Hash | Topic & partition metadata (`numPartitions`, `replicationFactor`, `partitions`) |
-| `rk:order-service:partition:0` | Stream | Partition 0 ordered message log |
-| `rk:order-service:partition:0:offset` | String | Partition 0 integer offset counter |
-| `rk:order-service:partition:1` | Stream | Partition 1 ordered message log |
-| `rk:order-service:partition:1:offset` | String | Partition 1 integer offset counter |
+await producer.connect();
 
-All topic creation and deletion operations run atomically via Redis Lua scripts.
+const metadata = await producer.send({
+  topic: "order-service",
+  messages: [
+    { key: "order-101", value: "Order created" },
+    { value: "Order logged" },
+  ],
+});
+
+console.log(metadata);
+
+await producer.disconnect();
+```
+
+### Consumer Operations
+
+```typescript
+const consumer = kafka.consumer();
+
+await consumer.connect();
+
+// consumer.subscribe() — Planned
+// consumer.run() — Planned
+
+await consumer.disconnect();
+```
 
 ## API
 
@@ -85,11 +103,18 @@ All topic creation and deletion operations run atomically via Redis Lua scripts.
 - `admin.listTopics(): Promise<string[]>` — Returns all existing topic names.
 - `admin.deleteTopics({ topics }): Promise<void>` — Atomically removes topic metadata, offset counters, and partition streams.
 
-## Roadmap
+### `kafka.producer()`
 
-- **Admin (`createTopics`, `listTopics`, `deleteTopics`)** — Done
-- **Producer (`connect`, `disconnect`, `send`)** — Planned
-- **Consumer (`connect`, `subscribe`, `run`, `disconnect`)** — Planned
+- `producer.connect(): Promise<void>` — Connects the producer Redis client.
+- `producer.disconnect(): Promise<void>` — Disconnects the producer Redis client.
+- `producer.send({ topic, messages }): Promise<RecordMetadata[]>` — Sends `{ key?, value }` messages to topic partitions (Murmur2 hash when `key` is provided, round-robin otherwise), attaches `headers: { clientId }`, and returns `{ topicName, partition, errorCode, offset, timestamp }[]`.
+
+### `kafka.consumer()`
+
+- `consumer.connect(): Promise<void>` — Connects the consumer Redis client.
+- `consumer.disconnect(): Promise<void>` — Disconnects the consumer Redis client.
+- `consumer.subscribe(...)` — *Planned*
+- `consumer.run(...)` — *Planned*
 
 ## Requirements
 

@@ -1,6 +1,6 @@
 {
   "name": "redis-kafka",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Lightweight, KafkaJS-inspired messaging library for Node.js powered by Redis Streams.",
   "type": "module",
   "main": "./dist/index.js",
