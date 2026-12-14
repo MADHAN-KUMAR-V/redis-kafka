@@ -1,4 +1,6 @@
-# redis-kafka
+# redis-kafka `Beta`
+
+> **Beta:** This package is under active development. APIs and internal behavior may change.
 
 Lightweight, KafkaJS-inspired messaging library for Node.js powered by Redis and Redis Streams.
 
@@ -76,14 +78,31 @@ await producer.disconnect();
 ### Consumer Operations
 
 ```typescript
-const consumer = kafka.consumer();
+const consumer = kafka.consumer({ groupId: "order-workers" });
 
 await consumer.connect();
 
-// consumer.subscribe() — Planned
-// consumer.run() — Planned
+await consumer.subscribe({
+  topic: "order-service",
+  fromBeginning: true,
+});
 
-await consumer.disconnect();
+await consumer.run({
+  eachMessage: async ({ topic, partition, message }) => {
+    console.log({
+      topic,
+      partition,
+      offset: message.offset,
+      key: message.key,
+      value: message.value,
+      headers: message.headers,
+      timestamp: message.timestamp,
+    });
+  },
+});
+
+// When shutting down:
+// await consumer.disconnect();
 ```
 
 ## API
@@ -109,12 +128,14 @@ await consumer.disconnect();
 - `producer.disconnect(): Promise<void>` — Disconnects the producer Redis client.
 - `producer.send({ topic, messages }): Promise<RecordMetadata[]>` — Sends `{ key?, value }` messages to topic partitions (Murmur2 hash when `key` is provided, round-robin otherwise), attaches `headers: { clientId }`, and returns `{ topicName, partition, errorCode, offset, timestamp }[]`.
 
-### `kafka.consumer()`
+### `kafka.consumer({ groupId })`
 
 - `consumer.connect(): Promise<void>` — Connects the consumer Redis client.
-- `consumer.disconnect(): Promise<void>` — Disconnects the consumer Redis client.
-- `consumer.subscribe(...)` — *Planned*
-- `consumer.run(...)` — *Planned*
+- `consumer.disconnect(): Promise<void>` — Stops the run loop cleanly and disconnects the consumer Redis client.
+- `consumer.subscribe({ topic, fromBeginning? }): Promise<void>` — Subscribes to a topic and ensures Redis Stream consumer groups exist on all partitions (`fromBeginning` defaults to `false`).
+- `consumer.run({ eachMessage }): Promise<void>` — Reads messages via blocking `XREADGROUP`, invokes `eachMessage({ topic, partition, message })`, acknowledges entries with `XACK`, and records committed offsets (`offset + 1`).
+
+> **Note:** Exclusive partition ownership, heartbeats, rebalancing, and pending message retry (`XAUTOCLAIM`) are planned for a future release.
 
 ## Requirements
 

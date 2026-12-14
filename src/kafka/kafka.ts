@@ -1,4 +1,5 @@
 import { Admin } from "../admin/admin.js";
+import type { ConsumerConfig } from "../consumer/config.consumer.js";
 import { Consumer } from "../consumer/consumer.js";
 import { Producer } from "../producer/producer.js";
 import type { KafkaConfig } from "./config.kafka.js";
@@ -17,8 +18,8 @@ export class Kafka {
     return new Producer(this.config);
   }
 
-  consumer() {
-    return new Consumer(this.config);
+  consumer(options: ConsumerConfig) {
+    return new Consumer(this.config,options);
   }
 
   admin() {
