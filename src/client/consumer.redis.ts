@@ -189,3 +189,28 @@ export const releasePartitionLockInRedis = async (
   const lockKey = `rk:group:${groupId}:lock:${topic}:partition:${partition}`;
   await broker.eval(RELEASE_LOCK_LUA, [lockKey], [consumerId]);
 };
+
+export const claimPendingInRedis = async (
+  broker: RedisClient,
+  streamKey: string,
+  groupId: string,
+  consumerId: string,
+  minIdleMs: number,
+  count: number,
+): Promise<Array<{ id: string; message: Record<string, string> }>> => {
+  const client = broker.getClient();
+
+  const result = await client.xAutoClaim(
+    streamKey,
+    groupId,
+    consumerId,
+    minIdleMs,
+    "0-0",
+    { COUNT: count },
+  );
+
+  return result.messages as Array<{
+    id: string;
+    message: Record<string, string>;
+  }>;
+};
