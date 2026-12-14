@@ -1,20 +1,28 @@
 import {
   ackMessageInRedis,
+  acquireOrRenewPartitionLockInRedis,
   commitOffsetInRedis,
+  getActiveMembersInRedis,
   readGroupInRedis,
+  registerMemberInRedis,
+  releasePartitionLockInRedis,
+  removeMemberInRedis,
+  sendHeartbeatInRedis,
 } from "../../client/consumer.redis.js";
 import type { RedisClient } from "../../client/redis.js";
 import type { TopicSubscription } from "../subscribe/config.subscribe.js";
+import { getAssignedTargets, type StreamTarget } from "./assigner.run.js";
 import type { ConsumerRunConfig } from "./config.run.js";
 import { validateRunConfig } from "./validator.run.js";
 
-interface StreamTarget {
-  topic: string;
-  partition: number;
-}
-
 const READ_COUNT = 10;
 const BLOCK_MS = 2000;
+const SESSION_TTL_SECONDS = 10;
+const HEARTBEAT_INTERVAL_MS = 3000;
+const IDLE_SLEEP_MS = 500;
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
 
 const parseHeaders = (raw: string | undefined): Record<string, string> => {
   if (!raw) {
@@ -38,73 +46,163 @@ export const startConsumerRunLoop = (
 ): Promise<void> => {
   validateRunConfig(options, subscriptions);
 
-  const streamKeys: string[] = [];
+  const allTargets: StreamTarget[] = [];
+
   const streamMeta = new Map<string, StreamTarget>();
 
   for (const sub of subscriptions.values()) {
     for (let i = 0; i < sub.numPartitions; i++) {
       const streamKey = `rk:${sub.topic}:partition:${i}`;
-      streamKeys.push(streamKey);
-      streamMeta.set(streamKey, { topic: sub.topic, partition: i });
+
+      const target: StreamTarget = {
+        streamKey,
+        topic: sub.topic,
+        partition: i,
+      };
+
+      allTargets.push(target);
+
+      streamMeta.set(streamKey, target);
     }
   }
 
   return (async () => {
-    while (isRunning() && broker.isConnected()) {
-      const result = await readGroupInRedis(
-        broker,
-        groupId,
-        consumerId,
-        streamKeys,
-        READ_COUNT,
-        BLOCK_MS,
-      );
+    const seq = await registerMemberInRedis(
+      broker,
+      groupId,
+      consumerId,
+      SESSION_TTL_SECONDS,
+    );
 
-      if (!result) {
-        continue;
-      }
+    let lastHeartbeatAt = Date.now();
+    const heldLocks = new Map<string, StreamTarget>();
 
-      for (const stream of result) {
-        let meta = streamMeta.get(stream.name);
+    try {
+      while (isRunning() && broker.isConnected()) {
+        const now = Date.now();
+        if (now - lastHeartbeatAt >= HEARTBEAT_INTERVAL_MS) {
+          await sendHeartbeatInRedis(
+            broker,
+            groupId,
+            consumerId,
+            seq,
+            SESSION_TTL_SECONDS,
+          );
+          lastHeartbeatAt = now;
+        }
 
-        if (!meta) {
+        const members = await getActiveMembersInRedis(broker, groupId);
+        const desiredTargets = getAssignedTargets(
+          members,
+          consumerId,
+          allTargets,
+        );
+        const desiredKeys = new Set(desiredTargets.map((t) => t.streamKey));
+
+        // 1. Release locks for partitions no longer assigned to this worker
+        for (const [streamKey, target] of heldLocks) {
+          if (!desiredKeys.has(streamKey)) {
+            await releasePartitionLockInRedis(
+              broker,
+              groupId,
+              target.topic,
+              target.partition,
+              consumerId,
+            );
+            heldLocks.delete(streamKey);
+          }
+        }
+
+        // 2. Acquire or renew locks for assigned partitions
+        const ownedStreamKeys: string[] = [];
+        for (const target of desiredTargets) {
+          const ok = await acquireOrRenewPartitionLockInRedis(
+            broker,
+            groupId,
+            target.topic,
+            target.partition,
+            consumerId,
+            SESSION_TTL_SECONDS,
+          );
+
+          if (ok) {
+            heldLocks.set(target.streamKey, target);
+            ownedStreamKeys.push(target.streamKey);
+          } else {
+            heldLocks.delete(target.streamKey);
+          }
+        }
+
+        // 3. If no partitions owned (standby or waiting for lock release), stay idle
+        if (ownedStreamKeys.length === 0) {
+          await sleep(IDLE_SLEEP_MS);
           continue;
         }
 
-        for (const entry of stream.messages) {
-          if (!isRunning()) {
-            return;
+        // 4. Read only from partitions exclusively locked by this worker
+        const result = await readGroupInRedis(
+          broker,
+          groupId,
+          consumerId,
+          ownedStreamKeys,
+          READ_COUNT,
+          BLOCK_MS,
+        );
+
+        if (!result) {
+          continue;
+        }
+
+        for (const stream of result) {
+          const meta = streamMeta.get(stream.name);
+          if (!meta) {
+            continue;
           }
 
-          const fields = entry.message;
+          for (const entry of stream.messages) {
+            if (!isRunning()) {
+              return;
+            }
 
-          const offset = fields.offset ?? "0";
+            const fields = entry.message;
+            const offset = fields.offset ?? "0";
+            const key =
+              fields.key === undefined || fields.key === "" ? null : fields.key;
+            const value = fields.value ?? "";
+            const timestamp = fields.timestamp ?? "";
+            const headers = parseHeaders(fields.headers);
 
-          const key =
-            fields.key === undefined || fields.key === "" ? null : fields.key;
+            await options.eachMessage({
+              topic: meta.topic,
+              partition: meta.partition,
+              message: { key, value, headers, timestamp, offset },
+            });
 
-          const value = fields.value ?? "";
+            await ackMessageInRedis(broker, stream.name, groupId, entry.id);
 
-          const timestamp = fields.timestamp ?? "";
-
-          const headers = parseHeaders(fields.headers);
-
-          await options.eachMessage({
-            topic: meta.topic,
-            partition: meta.partition,
-            message: { key, value, headers, timestamp, offset },
-          });
-
-          await ackMessageInRedis(broker, stream.name, groupId, entry.id);
-
-          await commitOffsetInRedis(
+            await commitOffsetInRedis(
+              broker,
+              groupId,
+              meta.topic,
+              meta.partition,
+              String(Number(offset) + 1),
+            );
+          }
+        }
+      }
+    } finally {
+      if (broker.isConnected()) {
+        for (const target of heldLocks.values()) {
+          await releasePartitionLockInRedis(
             broker,
             groupId,
-            meta.topic,
-            meta.partition,
-            String(Number(offset) + 1),
+            target.topic,
+            target.partition,
+            consumerId,
           );
         }
+
+        await removeMemberInRedis(broker, groupId, consumerId);
       }
     }
   })();

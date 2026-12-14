@@ -71,3 +71,19 @@ redis.call(
 
 return tostring(offset)
 `;
+
+// Renew partition lock only if owned by this consumer
+export const RENEW_LOCK_LUA = `
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+  return redis.call("EXPIRE", KEYS[1], ARGV[2])
+end
+return 0
+`;
+
+// Release partition lock only if owned by this consumer
+export const RELEASE_LOCK_LUA = `
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+  return redis.call("DEL", KEYS[1])
+end
+return 0
+`;

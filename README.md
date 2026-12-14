@@ -133,9 +133,8 @@ await consumer.run({
 - `consumer.connect(): Promise<void>` — Connects the consumer Redis client.
 - `consumer.disconnect(): Promise<void>` — Stops the run loop cleanly and disconnects the consumer Redis client.
 - `consumer.subscribe({ topic, fromBeginning? }): Promise<void>` — Subscribes to a topic and ensures Redis Stream consumer groups exist on all partitions (`fromBeginning` defaults to `false`).
-- `consumer.run({ eachMessage }): Promise<void>` — Reads messages via blocking `XREADGROUP`, invokes `eachMessage({ topic, partition, message })`, acknowledges entries with `XACK`, and records committed offsets (`offset + 1`).
+- `consumer.run({ eachMessage }): Promise<void>` — Reads messages via blocking `XREADGROUP` with exclusive per-partition ownership, heartbeats (`EX 10`), and failover; invokes `eachMessage({ topic, partition, message })`, acknowledges entries with `XACK`, and records committed offsets (`offset + 1`).
 
-> **Note:** Exclusive partition ownership, heartbeats, rebalancing, and pending message retry (`XAUTOCLAIM`) are planned for a future release.
 
 ## Requirements
 
