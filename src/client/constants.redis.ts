@@ -50,3 +50,24 @@ end
 return 1
 `;
 
+// Produce message
+export const PRODUCE_MESSAGE_LUA = `
+if redis.call("EXISTS", KEYS[1]) == 0 then
+  return nil
+end
+
+local offset = redis.call("INCR", KEYS[2]) - 1
+
+redis.call(
+  "XADD",
+  KEYS[3],
+  "*",
+  "offset", tostring(offset),
+  "key", ARGV[1],
+  "value", ARGV[2],
+  "headers", ARGV[3],
+  "timestamp", ARGV[4]
+)
+
+return tostring(offset)
+`;
