@@ -1,6 +1,7 @@
 import {
   ackMessageInRedis,
   acquireOrRenewPartitionLockInRedis,
+  claimPendingInRedis,
   commitOffsetInRedis,
   getActiveMembersInRedis,
   readGroupInRedis,
@@ -20,6 +21,7 @@ const BLOCK_MS = 2000;
 const SESSION_TTL_SECONDS = 10;
 const HEARTBEAT_INTERVAL_MS = 3000;
 const IDLE_SLEEP_MS = 500;
+const CLAIM_MIN_IDLE_MS = 10_000;
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
@@ -76,6 +78,36 @@ export const startConsumerRunLoop = (
 
     let lastHeartbeatAt = Date.now();
     const heldLocks = new Map<string, StreamTarget>();
+
+    const processMessage = async (
+      streamKey: string,
+      meta: StreamTarget,
+      entry: { id: string; message: Record<string, string> },
+    ): Promise<void> => {
+      const fields = entry.message;
+      const offset = fields.offset ?? "0";
+      const key =
+        fields.key === undefined || fields.key === "" ? null : fields.key;
+      const value = fields.value ?? "";
+      const timestamp = fields.timestamp ?? "";
+      const headers = parseHeaders(fields.headers);
+
+      await options.eachMessage({
+        topic: meta.topic,
+        partition: meta.partition,
+        message: { key, value, headers, timestamp, offset },
+      });
+
+      await ackMessageInRedis(broker, streamKey, groupId, entry.id);
+
+      await commitOffsetInRedis(
+        broker,
+        groupId,
+        meta.topic,
+        meta.partition,
+        String(Number(offset) + 1),
+      );
+    };
 
     try {
       while (isRunning() && broker.isConnected()) {
@@ -139,7 +171,32 @@ export const startConsumerRunLoop = (
           continue;
         }
 
-        // 4. Read only from partitions exclusively locked by this worker
+        // 4. Reclaim stuck pending messages from crashed workers
+        for (const streamKey of ownedStreamKeys) {
+          const meta = streamMeta.get(streamKey);
+          if (!meta) {
+            continue;
+          }
+
+          const pending = await claimPendingInRedis(
+            broker,
+            streamKey,
+            groupId,
+            consumerId,
+            CLAIM_MIN_IDLE_MS,
+            READ_COUNT,
+          );
+
+          for (const entry of pending) {
+            if (!isRunning()) {
+              return;
+            }
+
+            await processMessage(streamKey, meta, entry);
+          }
+        }
+
+        // 5. Read only from partitions exclusively locked by this worker
         const result = await readGroupInRedis(
           broker,
           groupId,
@@ -164,29 +221,7 @@ export const startConsumerRunLoop = (
               return;
             }
 
-            const fields = entry.message;
-            const offset = fields.offset ?? "0";
-            const key =
-              fields.key === undefined || fields.key === "" ? null : fields.key;
-            const value = fields.value ?? "";
-            const timestamp = fields.timestamp ?? "";
-            const headers = parseHeaders(fields.headers);
-
-            await options.eachMessage({
-              topic: meta.topic,
-              partition: meta.partition,
-              message: { key, value, headers, timestamp, offset },
-            });
-
-            await ackMessageInRedis(broker, stream.name, groupId, entry.id);
-
-            await commitOffsetInRedis(
-              broker,
-              groupId,
-              meta.topic,
-              meta.partition,
-              String(Number(offset) + 1),
-            );
+            await processMessage(stream.name, meta, entry);
           }
         }
       }
